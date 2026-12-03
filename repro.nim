@@ -293,9 +293,14 @@ package codetracer_wasm_instrumenter:
       # Its Nim package dependencies come from the sibling checkouts (module
       # doc, "Nim sources of the writer"); ``buildSharedLib`` requires them
       # absolute and existing, and declares them as inputs of its edge.
+      # The provider also runs this body once while it starts up, with no
+      # project root to resolve them against; nothing that pass registers
+      # is kept, so it gets no directories instead of relative ones the
+      # constructor would refuse.
       var writerNimDependencyDirs: seq[string] = @[]
-      for dependencyRoot in writerNimDependencyRoots:
-        writerNimDependencyDirs.add(normalizedPath(root / dependencyRoot))
+      if not providerStartupBodyActive():
+        for dependencyRoot in writerNimDependencyRoots:
+          writerNimDependencyDirs.add(normalizedPath(root / dependencyRoot))
       let writerLibrary = buildSharedLib(nimRoot,
         compilerSdkRefs = @["fixture-cc-sdk"],
         nimDependencyDirs = writerNimDependencyDirs)
