@@ -71,6 +71,8 @@ jobs:
         with:
           env-flavor: reprobuild
           gh-token: ${{ steps.ci_token.outputs.token }}
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           # The full parity suites consume both workspace-locked producers.
           # The golden-fixture prerequisite of `repro test` and `just test`
           # links the C ABI trace writer that repro.nim builds from
