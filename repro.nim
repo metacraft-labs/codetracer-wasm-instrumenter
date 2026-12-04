@@ -136,8 +136,12 @@
 ##
 ## **Tool provisioning.** ``defaultToolProvisioning "path"`` for the cargo
 ## toolchain: the dev shell (``flake.nix``) puts ``cargo`` / ``rustc`` /
-## ``node`` on ``PATH``. The fixture SDK packages are not on any ``PATH``,
-## so path mode realizes them from their Nix expression.
+## ``node`` on ``PATH``. Path mode takes a tool from ``PATH`` only, so the
+## committed ``repro-tool-provisioning.toml`` overrides the rest: on Linux
+## and macOS the fixture SDK packages and ``nim``, which are not on any
+## ``PATH``, are realized from their Nix expressions; on Windows, which has
+## no dev shell, ``rustc``, ``cargo`` and ``node`` come from the release
+## archives their packages declare.
 
 import std/[json, os]
 import repro_project_dsl
