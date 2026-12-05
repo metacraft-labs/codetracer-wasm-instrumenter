@@ -33,8 +33,7 @@
 ##
 ## **Cross-repository inputs.** The cargo suite reads two sibling
 ## repositories at run time, and both are pinned through this repo's
-## ``repro.lock`` (the workspace fragment declares
-## ``depends = ["codetracer-evm-recorder", "codetracer-wasm-recorder"]``):
+## ``repro.lock`` (the package's ``pinned:`` block names them):
 ##
 ##   * ``codetracer-wasm-host-module-framework/tests/stylus_parity.rs``
 ##     reads ``../codetracer-evm-recorder/stylus/codetracer.toml`` and the
@@ -113,8 +112,8 @@
 ##     directory: the compile reads nothing under ``~/.nimble``, and a module
 ##     missing from a sibling is refused (``cannot open file``) rather than
 ##     resolved from the host. Both siblings, ``nim-stew`` and
-##     ``nim-results``, are pinned in this repository's lock, so the writer
-##     compiles against fixed revisions of them.
+##     ``nim-results``, are pinned in this repository's lock (through
+##     ``pinned:``), so the writer compiles against fixed revisions of them.
 ##
 ## **Node.** ``codetracer-wasm-instrumenter/tests/exception_handling.rs``
 ## runs every exceptions-proposal module under the host V8 through
@@ -217,6 +216,26 @@ package codetracer_wasm_instrumenter:
       "fixture-rustc-sdk"
       "fixture-cc-sdk"
       "nim >=2.2 <3.0"
+
+  # The siblings CI clones next to the checkout, at the revision repro.lock
+  # pins for each (setup-dev-env and clone-siblings refuse a sibling the
+  # lock does not pin). None is named in `uses:`, because none is a tool the
+  # build provisions, so `pinned:` records each one in the lock at a fixed
+  # revision instead. A sibling left out here is dropped from the lock by
+  # the next refresh, and CI then has no revision to clone it at. The names
+  # are the bare repository names the lock's `deps` use. All five are the
+  # `siblings:` list of ci-reprobuild.yml.
+  pinned:
+    # Read by the cargo parity suites (`recorderRoot` and
+    # `../codetracer-evm-recorder/stylus/codetracer.toml`); the
+    # golden-fixture edge runs in the WASM recorder's checkout.
+    "codetracer-evm-recorder"
+    "codetracer-wasm-recorder"
+    # This recipe imports `build_writer_artifacts` from `nimRoot` and builds
+    # the C ABI writer there, against `writerNimDependencyRoots`.
+    "codetracer-trace-format-nim"
+    "nim-stew"
+    "nim-results"
 
   # The shipping binary -- the ``ct-instrument`` bin target of the
   # ``ct-instrument-cli`` workspace member. The per-app cargo build edge
