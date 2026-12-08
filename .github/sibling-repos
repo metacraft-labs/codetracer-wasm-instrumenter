@@ -1,2 +1,6 @@
-# Cross-repo siblings cloned by setup-dev-env at workspace-lock-pinned
-# revisions (see codetracer-specs/Testing/Cross-Repo-CI-Integration.md).
+# Cross-repo siblings for setup-dev-env. This file lists none: the only
+# workflow that clones siblings, ci-reprobuild.yml, passes its own
+# `siblings:` list to setup-dev-env, which clones each one at the revision
+# the committed repro.lock pins for it. repro.lock pins them because the
+# `pinned:` block of repro.nim names them, so a sibling added to that list
+# must be named there too.

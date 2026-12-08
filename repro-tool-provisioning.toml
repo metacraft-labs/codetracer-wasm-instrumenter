@@ -1,0 +1,30 @@
+# Where the tools this project's `uses:` names come from when they are not
+# taken under the invocation's mode (reprobuild per-tool provisioning
+# overrides). `repro.nim` declares `defaultToolProvisioning "path"`, and path
+# mode takes a tool from PATH only.
+#
+# Linux and macOS: the WASM recorder's fixture SDK (`fixture_sdk_tools.nim`)
+# and the Nim compiler `buildSharedLib` drives are realized from their Nix
+# expressions. The SDK has no other realization, and neither is on the dev
+# shell's PATH.
+#
+# Windows has no dev shell: the Rust toolchain and Node.js come from their
+# release archives, the realization their packages declare for Windows.
+schema = "reprobuild.project.tool-provisioning.v1"
+
+[tool-provisioning.overrides.linux]
+fixture-go-sdk = "nix"
+fixture-rustc-sdk = "nix"
+fixture-cc-sdk = "nix"
+nim = "nix"
+
+[tool-provisioning.overrides.macos]
+fixture-go-sdk = "nix"
+fixture-rustc-sdk = "nix"
+fixture-cc-sdk = "nix"
+nim = "nix"
+
+[tool-provisioning.overrides.windows]
+rustc = "tarball"
+cargo = "tarball"
+node = "tarball"

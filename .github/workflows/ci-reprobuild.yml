@@ -64,13 +64,29 @@ jobs:
           owner: metacraft-labs
 
       - name: Setup dev env (reprobuild flavor)
-        # setup-dev-env clones the siblings listed in .github/sibling-repos
-        # (codetracer-trace-format, codetracer-trace-format-nim) at the
-        # workspace-lock-pinned revisions before materialising the env.
+        # setup-dev-env clones the siblings listed below (instead of
+        # .github/sibling-repos) at the revisions the committed repro.lock
+        # pins, before materialising the env.
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: reprobuild
           gh-token: ${{ steps.ci_token.outputs.token }}
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          # The full parity suites consume both workspace-locked producers.
+          # The golden-fixture prerequisite of `repro test` and `just test`
+          # links the C ABI trace writer that repro.nim builds from
+          # codetracer-trace-format-nim (repro.nim also imports that
+          # checkout's build_writer_artifacts module, so every leg needs it),
+          # and the writer compiles against the nim-stew and nim-results
+          # checkouts only. nim-results is published under arnetheduck, not
+          # metacraft-labs.
+          siblings: |
+            codetracer-evm-recorder
+            codetracer-wasm-recorder
+            codetracer-trace-format-nim
+            nim-stew
+            arnetheduck/nim-results
 
       - name: repro build
         # Builds the conventional `build` collection declared in
