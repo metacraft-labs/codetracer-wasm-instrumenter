@@ -6,6 +6,10 @@
 //! - `test_wasm_recorder_runtime_emits_realm_crossing_events` —
 //!   every JS↔WASM call site produces a recorded boundary event
 //!   with a correlation token.
+//! - `test_shared_memory_and_atomics_are_refused_with_a_diagnostic`
+//!   and its two companions — a module that uses shared memory or an
+//!   atomic instruction is refused when it is instrumented, naming
+//!   the construct, rather than recorded and rejected at replay.
 //!
 //! The verification is performed against the `codetracer-wasm-stub-host`
 //! event recorder which walks the instrumented module's IR
@@ -283,4 +287,304 @@ fn test_wasm_recorder_runtime_realm_boundary_carries_correlation_token() {
          __ct_correlation_token() (M25 bridge); saw {token_calls} tokens \
          for {realm_calls} boundary calls",
     );
+}
+
+// ---------------------------------------------------------------------------
+// Shared memory and atomics: refused, not recorded (spec § 8)
+// ---------------------------------------------------------------------------
+//
+// A module that uses the threads proposal cannot be recorded at its
+// boundary: how its threads interleave never crosses one, so no
+// boundary log can make a replay reproduce it. Instrumenting such a
+// module used to succeed, which moved the failure to replay: long
+// after the browser session was recorded, and worded as the replaying
+// engine's complaint rather than as the construct and the rule.
+
+/// Instrument `wat` under `config`, insist that the run is refused, and
+/// return the whole diagnostic (`{:#}` keeps every context layer).
+fn refusal(label: &str, wat: &str, config: PipelineConfig) -> String {
+    let original = wat::parse_str(wat).unwrap_or_else(|e| panic!("{label}: bad wat: {e}"));
+    match Pipeline::with_config(config).run_bytes(&original) {
+        Ok(_) => panic!("{label}: must be refused, not instrumented"),
+        Err(err) => format!("{err:#}"),
+    }
+}
+
+#[test]
+fn test_shared_memory_and_atomics_are_refused_with_a_diagnostic() {
+    let wat = r#"
+        (module
+          (memory 1 1 shared)
+          (func (export "f") (result i32)
+            i32.const 0
+            i32.const 1
+            i32.atomic.rmw.add))
+    "#;
+    let text = refusal(
+        "shared memory and i32.atomic.rmw.add",
+        wat,
+        PipelineConfig::default(),
+    );
+    assert!(
+        text.contains("shared memory") && text.contains("atomics"),
+        "the diagnostic must name shared memory / atomics: {text}"
+    );
+    assert!(
+        text.contains("§ 8"),
+        "the diagnostic must name the rule, § 8: {text}"
+    );
+
+    // Control: the same module without `shared`, its atomic
+    // read-modify-write spelled as a plain load / add / store, still
+    // instruments. Using memory is not what is refused.
+    let control = r#"
+        (module
+          (memory 1 1)
+          (func (export "f") (result i32)
+            (local $old i32)
+            i32.const 0
+            i32.const 0
+            i32.load
+            local.tee $old
+            i32.const 1
+            i32.add
+            i32.store
+            local.get $old))
+    "#;
+    let instrumented = instrument_wat(control);
+    walrus::Module::from_buffer(&instrumented)
+        .expect("the control must instrument to a valid module");
+}
+
+/// Each construct on its own is refused, by name, wherever it sits.
+///
+/// Every case is a module whose only defect is one construct, beside a
+/// healthy export, so a check that looked only at exported functions,
+/// only at the top level of a body, or only at `shared` would let one
+/// through. The atomic instructions address a memory that is *not*
+/// shared: an engine that does not run threads refuses an atomic
+/// instruction whatever memory it names, so `shared` cannot be the only
+/// trigger.
+#[test]
+fn test_each_shared_memory_or_atomic_construct_is_refused_by_name() {
+    // (label, module, what the diagnostic must name)
+    let cases: [(&str, &str, &[&str]); 13] = [
+        (
+            "a defined shared memory that nothing accesses atomically",
+            r#"(module
+                 (memory $heap 1 1 shared)
+                 (func (export "good") (param i32) (result i32) local.get 0))"#,
+            &["memory 0", "`heap`", "shared"],
+        ),
+        (
+            "an imported shared memory",
+            r#"(module
+                 (import "env" "memory" (memory 1 1 shared))
+                 (func (export "good") (param i32) (result i32) local.get 0))"#,
+            &["memory 0", "`env.memory`", "shared"],
+        ),
+        (
+            "an atomic read-modify-write in an export",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (result i32)
+                   i32.const 0
+                   i32.const 1
+                   i32.atomic.rmw.add))"#,
+            &["`bad`", "`i32.atomic.rmw.add`"],
+        ),
+        (
+            "a narrow atomic exchange in a function nothing exports or calls",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (result i64)
+                   i32.const 0
+                   i64.const 1
+                   i64.atomic.rmw8.xchg_u))"#,
+            &["`bad`", "`i64.atomic.rmw8.xchg_u`"],
+        ),
+        (
+            "an atomic read-modify-write in a function with no name",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func (result i32)
+                   i32.const 0
+                   i32.const 1
+                   i32.atomic.rmw.sub))"#,
+            &["function 1", "`i32.atomic.rmw.sub`"],
+        ),
+        (
+            "a narrow compare-exchange inside a block",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (result i32)
+                   (block (result i32)
+                     i32.const 0
+                     i32.const 0
+                     i32.const 1
+                     i32.atomic.rmw16.cmpxchg_u)))"#,
+            &["`bad`", "`i32.atomic.rmw16.cmpxchg_u`"],
+        ),
+        (
+            "a narrow atomic load inside a loop",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (result i64)
+                   (loop (result i64)
+                     i32.const 0
+                     i64.atomic.load32_u)))"#,
+            &["`bad`", "`i64.atomic.load32_u`"],
+        ),
+        (
+            "an atomic load",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (result i32)
+                   i32.const 0
+                   i32.atomic.load))"#,
+            &["`bad`", "`i32.atomic.load`"],
+        ),
+        (
+            "a narrow atomic store in an else arm",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (param i32)
+                   (if (local.get 0)
+                     (then nop)
+                     (else
+                       i32.const 0
+                       i32.const 1
+                       i32.atomic.store8))))"#,
+            &["`bad`", "`i32.atomic.store8`"],
+        ),
+        (
+            "an atomic store",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad")
+                   i32.const 0
+                   i64.const 1
+                   i64.atomic.store))"#,
+            &["`bad`", "`i64.atomic.store`"],
+        ),
+        (
+            "a 32-bit wait inside a try_table body",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (result i32)
+                   (block $h
+                     (try_table (catch_all $h)
+                       i32.const 0
+                       i32.const 0
+                       i64.const 0
+                       memory.atomic.wait32
+                       drop))
+                   i32.const 0))"#,
+            &["`bad`", "`memory.atomic.wait32`"],
+        ),
+        (
+            "a 64-bit wait and a notify",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad") (result i32)
+                   i32.const 0
+                   i64.const 0
+                   i64.const 0
+                   memory.atomic.wait64
+                   drop
+                   i32.const 0
+                   i32.const 1
+                   memory.atomic.notify))"#,
+            &["`bad`", "`memory.atomic.wait64`"],
+        ),
+        (
+            "a fence, which names no memory at all",
+            r#"(module
+                 (func (export "good") (param i32) (result i32) local.get 0)
+                 (func $bad (export "bad")
+                   atomic.fence))"#,
+            &["`bad`", "`atomic.fence`"],
+        ),
+    ];
+
+    for (label, wat, names) in cases {
+        let text = refusal(label, wat, PipelineConfig::default());
+        for name in names {
+            assert!(
+                text.contains(name),
+                "{label}: the diagnostic must name {name}: {text}"
+            );
+        }
+        assert!(
+            text.contains("§ 8"),
+            "{label}: the diagnostic must name the rule, § 8: {text}"
+        );
+    }
+}
+
+/// …and under every configuration.
+///
+/// The reference-typed boundary refusal depends on value capture,
+/// because only value capture would leave the hole. Nothing a
+/// configuration switches off makes a module that uses threads
+/// recordable, so this refusal depends on none. In particular the
+/// store pass, which used to instrument an atomic store with a plain,
+/// non-atomic pre-read, must not get to see one.
+#[test]
+fn test_shared_memory_and_atomics_are_refused_under_every_config() {
+    let modules = [
+        (
+            "a shared memory",
+            r#"(module
+                 (memory 1 1 shared)
+                 (func (export "f") (param i32) (result i32) local.get 0))"#,
+        ),
+        (
+            "an atomic store",
+            r#"(module
+                 (memory 1 1)
+                 (func (export "f") (param i32)
+                   i32.const 0
+                   local.get 0
+                   i32.atomic.store))"#,
+        ),
+    ];
+    let configs = [
+        ("the default config", PipelineConfig::default()),
+        (
+            "value capture off",
+            PipelineConfig {
+                capture_boundary_values: false,
+                ..PipelineConfig::default()
+            },
+        ),
+        (
+            "the store pass on",
+            PipelineConfig {
+                instrument_stores: true,
+                ..PipelineConfig::default()
+            },
+        ),
+        ("every pass off", PipelineConfig::none()),
+    ];
+    for (module_label, wat) in modules {
+        for (config_label, config) in &configs {
+            let label = format!("{module_label} under {config_label}");
+            let text = refusal(&label, wat, config.clone());
+            assert!(
+                text.contains("§ 8"),
+                "{label}: the diagnostic must name the rule, § 8: {text}"
+            );
+        }
+    }
 }

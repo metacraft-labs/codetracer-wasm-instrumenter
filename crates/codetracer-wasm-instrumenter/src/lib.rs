@@ -78,9 +78,13 @@
 //!   the IR as `Store { kind: V128 }` or `LoadStoreLane` but only
 //!   reported as a call/size event (`old`/`new` set to zero) in
 //!   V1; the full 128-bit shadow is a follow-on item.
-//! - Atomic stores: instrumented like regular stores but the
-//!   pre-read is non-atomic — sufficient for single-threaded
-//!   browser pages, insufficient for shared-memory threads.
+//! - Shared memory and atomics (the threads proposal): the module
+//!   is **rejected** with a diagnostic naming the shared memory or
+//!   the atomic instruction (spec § 8), whatever the configuration.
+//!   How threads interleave never crosses a boundary, so no
+//!   boundary log can replay it. This covers atomic stores, which
+//!   the experimental store pass used to instrument with a
+//!   non-atomic pre-read.
 //! - Boundary signatures carrying `externref` / `funcref` / `v128`:
 //!   the module is **rejected** with a diagnostic naming the
 //!   function rather than recorded with a hole in its value stream
@@ -269,6 +273,11 @@ impl Pipeline {
         let imported_funcs = collect_imported_function_indices(module);
         let exported_targets = collect_exported_function_targets(module);
 
+        // Spec § 8: refuse a module that uses shared memory or atomics.
+        // Unlike the boundary check below, this one does not depend on
+        // the configuration: no setting makes such a module recordable.
+        reject_shared_memory_and_atomics(module)?;
+
         // Spec § 8: refuse a module whose boundary signatures carry a
         // type the value hooks cannot transport, rather than emitting
         // a recording with a hole in it. A silently incomplete
@@ -432,6 +441,129 @@ fn reject_unrepresentable_boundaries(
         }
     }
     Ok(())
+}
+
+/// Spec § 8: a module that uses shared memory or atomics — the threads
+/// proposal — is a hard error naming the first shared memory or atomic
+/// instruction found.
+///
+/// A boundary log holds what crosses the module's edge, and the order in
+/// which threads interleave over a shared memory never does, so no
+/// replay can reproduce it. The replaying engine does not run threads
+/// either: it refuses an atomic instruction whatever memory it
+/// addresses, which is why an atomic on a memory that is not shared is
+/// refused too. Accepting such a module here only moves the refusal to
+/// replay, after the session has been recorded, worded as that engine's
+/// complaint rather than as the construct.
+///
+/// Runs on the module as parsed, before any hook import is added, so an
+/// unnamed function's index is the one its binary uses.
+fn reject_shared_memory_and_atomics(module: &Module) -> Result<()> {
+    const WHY: &str = "shared memory and atomics (the threads proposal) cannot be recorded \
+                       at the module's boundary, because how its threads interleave never \
+                       crosses that boundary and so cannot be replayed (spec § 8)";
+    for (index, memory) in module.memories.iter().enumerate() {
+        if memory.shared {
+            let origin = match (memory.import, &memory.name) {
+                (Some(import), _) => {
+                    let import = module.imports.get(import);
+                    format!(" (imported as `{}.{}`)", import.module, import.name)
+                }
+                (None, Some(name)) => format!(" (`{name}`)"),
+                (None, None) => String::new(),
+            };
+            bail!("memory {index}{origin} is declared `shared`: {WHY}");
+        }
+    }
+    for (func_id, local_func) in module.funcs.iter_local() {
+        for seq in collect_block_ids(local_func, local_func.entry_block()) {
+            for (instr, _) in &local_func.block(seq).instrs {
+                if let Some(atomic) = atomic_instruction_name(instr) {
+                    let func = match &module.funcs.get(func_id).name {
+                        Some(name) => format!("`{name}`"),
+                        None => func_id.index().to_string(),
+                    };
+                    bail!("function {func} uses the atomic instruction `{atomic}`: {WHY}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The text-format name of `instr` if it is one of the threads
+/// proposal's atomic instructions, `None` for any other instruction.
+///
+/// Whether a load or a store is atomic is walrus's call
+/// ([`LoadKind::atomic`], [`StoreKind::atomic`]), so a plain access is
+/// never taken for one; the name only lets the diagnostic say which
+/// instruction it found.
+fn atomic_instruction_name(instr: &Instr) -> Option<String> {
+    use walrus::ir::{AtomicOp, AtomicWidth};
+
+    // `i32.atomic.rmw.add`, `i64.atomic.rmw8.xchg_u`, …: the width picks
+    // the value type and the access size, and an access narrower than
+    // its value type zero-extends, hence `_u`.
+    let rmw = |width: &AtomicWidth, op: &str| {
+        let (ty, bits) = match width {
+            AtomicWidth::I32 => ("i32", ""),
+            AtomicWidth::I32_8 => ("i32", "8"),
+            AtomicWidth::I32_16 => ("i32", "16"),
+            AtomicWidth::I64 => ("i64", ""),
+            AtomicWidth::I64_8 => ("i64", "8"),
+            AtomicWidth::I64_16 => ("i64", "16"),
+            AtomicWidth::I64_32 => ("i64", "32"),
+        };
+        let extend = if bits.is_empty() { "" } else { "_u" };
+        format!("{ty}.atomic.rmw{bits}.{op}{extend}")
+    };
+    let name = match instr {
+        Instr::AtomicRmw(walrus::ir::AtomicRmw { op, width, .. }) => {
+            let op = match op {
+                AtomicOp::Add => "add",
+                AtomicOp::Sub => "sub",
+                AtomicOp::And => "and",
+                AtomicOp::Or => "or",
+                AtomicOp::Xor => "xor",
+                AtomicOp::Xchg => "xchg",
+            };
+            rmw(width, op)
+        }
+        Instr::Cmpxchg(walrus::ir::Cmpxchg { width, .. }) => rmw(width, "cmpxchg"),
+        Instr::AtomicNotify(_) => "memory.atomic.notify".to_string(),
+        Instr::AtomicWait(walrus::ir::AtomicWait { sixty_four, .. }) => {
+            let bits = if *sixty_four { 64 } else { 32 };
+            format!("memory.atomic.wait{bits}")
+        }
+        Instr::AtomicFence(_) => "atomic.fence".to_string(),
+        Instr::Load(walrus::ir::Load { kind, .. }) if kind.atomic() => match kind {
+            LoadKind::I32 { .. } => "i32.atomic.load",
+            LoadKind::I64 { .. } => "i64.atomic.load",
+            LoadKind::I32_8 { .. } => "i32.atomic.load8_u",
+            LoadKind::I32_16 { .. } => "i32.atomic.load16_u",
+            LoadKind::I64_8 { .. } => "i64.atomic.load8_u",
+            LoadKind::I64_16 { .. } => "i64.atomic.load16_u",
+            LoadKind::I64_32 { .. } => "i64.atomic.load32_u",
+            // walrus never marks these atomic; spelled out so that a
+            // new kind has to be named here before this compiles.
+            LoadKind::F32 | LoadKind::F64 | LoadKind::V128 => "atomic load",
+        }
+        .to_string(),
+        Instr::Store(walrus::ir::Store { kind, .. }) if kind.atomic() => match kind {
+            StoreKind::I32 { .. } => "i32.atomic.store",
+            StoreKind::I64 { .. } => "i64.atomic.store",
+            StoreKind::I32_8 { .. } => "i32.atomic.store8",
+            StoreKind::I32_16 { .. } => "i32.atomic.store16",
+            StoreKind::I64_8 { .. } => "i64.atomic.store8",
+            StoreKind::I64_16 { .. } => "i64.atomic.store16",
+            StoreKind::I64_32 { .. } => "i64.atomic.store32",
+            // As for loads: never atomic, listed for exhaustiveness.
+            StoreKind::F32 | StoreKind::F64 | StoreKind::V128 => "atomic store",
+        }
+        .to_string(),
+        _ => return None,
+    };
+    Some(name)
 }
 
 fn walrus_config() -> ModuleConfig {
