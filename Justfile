@@ -7,8 +7,13 @@ alias fmt := format
 # --- Build ------------------------------------------------------------
 
 # Build every workspace member (library, stub host, host-module framework
-# and the `ct-instrument` CLI).
-build: build-rust
+# and the `ct-instrument` CLI) through the build graph in `repro.nim`:
+# `repro build` builds its `default` collection, the same release cargo
+# build `build-rust` runs. Without `repro` on PATH the recipe stops and
+# says so; `just build-rust` still runs cargo directly.
+build:
+    @command -v repro >/dev/null 2>&1 || { echo "just build: 'repro' is not on PATH. This recipe runs the build graph in repro.nim; enter this repository's dev shell (nix develop) or install reprobuild. 'just build-rust' runs the cargo build directly." >&2; exit 127; }
+    repro build
 
 # Release build of the whole cargo workspace.  `--locked` because
 # `Cargo.lock` is committed: the build must fail rather than silently
@@ -23,8 +28,15 @@ build-wasm-target-check:
 
 # --- Test -------------------------------------------------------------
 
-# Run the full test suite.
-test: test-rust
+# Run the full test suite through the build graph in `repro.nim`:
+# `repro test` runs its `test` collection, the workspace cargo tests and the
+# golden-fixture build they depend on, as `test-rust` does. The plugin and
+# runtime suites stay out of it, as they stay out of this recipe. Without
+# `repro` on PATH the recipe stops and says so; `just test-rust` still runs
+# them directly.
+test:
+    @command -v repro >/dev/null 2>&1 || { echo "just test: 'repro' is not on PATH. This recipe runs the build graph in repro.nim; enter this repository's dev shell (nix develop) or install reprobuild. 'just test-rust' runs the tests directly." >&2; exit 127; }
+    repro test
 
 # Whole-workspace cargo test run (unit tests + the `verification`,
 # `parity`, `cli_smoke`, `boundary_values`, `boundary_decode`,
