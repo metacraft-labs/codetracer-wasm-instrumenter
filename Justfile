@@ -18,6 +18,11 @@ build:
 # Release build of the whole cargo workspace.  `--locked` because
 # `Cargo.lock` is committed: the build must fail rather than silently
 # re-resolve if a member's manifest drifts from the pinned resolution.
+#
+# Kept for running cargo directly (for example without repro), but RETIRED
+# from CI: `build` runs the same cargo build as the graph's `default`
+# collection (repro.nim), and CI runs `repro build`. A second CI step
+# running this recipe would run the same cargo command twice.
 build-rust:
     cargo build --workspace --release --locked
 
@@ -52,6 +57,10 @@ test:
 test-golden-fixtures:
     repro exec ../codetracer-wasm-recorder -- sh -c 'cd ../codetracer-wasm-recorder && go test ./cmd/wazero -run "^TestRecorderGoldenFixturesBuild$" -count=1'
 
+# Kept for running the tests directly, but RETIRED from CI for the same
+# reason as `build-rust`: `test` runs the same workspace cargo tests and
+# golden-fixture build as the graph's `test` collection, and CI runs
+# `repro test`.
 test-rust: test-golden-fixtures
     cargo test --workspace --locked
 
