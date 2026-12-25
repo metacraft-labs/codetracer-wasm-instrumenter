@@ -1,10 +1,10 @@
 name: CI (reprobuild)
 
-# Additive side-by-side CI run that re-plays the project's
+# CI run that re-plays the project's
 # deterministic dev env through reprobuild instead of `nix develop` or
-# `env.ps1`. Runs alongside the existing `ci.yml` (`nix`) and any
-# `windows-build.yml` (`windows-diy`) entries so regressions in either
-# of the older paths still gate merges — see
+# `env.ps1`. It is this repository's only CI workflow: there is no
+# `ci.yml` beside it, so nothing in CI builds or tests with plain cargo
+# outside the build graph. See
 # `codetracer-specs/Repo-Requirements.md` §2.9 and
 # `metacraft-dev-guidelines/policies/ci-shared-dev-env.md` §4 for the
 # rollout shape.
@@ -89,10 +89,9 @@ jobs:
             arnetheduck/nim-results
 
       - name: repro build
-        # Builds the conventional `build` collection declared in
-        # `repro.nim`. Verifies the primary shipping artefact (the
-        # recorder binary or extension) materialises through the
-        # reprobuild engine identically to `just build`.
+        # Builds the `default` collection declared in `repro.nim`: the
+        # release cargo build of the workspace (`just build` runs the
+        # same command locally).
         run: dev-exec repro build
 
       - name: repro test

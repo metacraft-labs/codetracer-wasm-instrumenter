@@ -43,24 +43,28 @@ test:
     @command -v repro >/dev/null 2>&1 || { echo "just test: 'repro' is not on PATH. This recipe runs the build graph in repro.nim; enter this repository's dev shell (nix develop) or install reprobuild. 'just test-rust' runs the tests directly." >&2; exit 127; }
     repro test
 
+# Build the golden wasm fixtures with the producer's pinned compiler and
+# content-stamped fixture builder. The recorder removed committed wasm
+# binaries; consumers use its build output.
+test-golden-fixtures:
+    repro exec ../codetracer-wasm-recorder -- sh -c 'cd ../codetracer-wasm-recorder && go test ./cmd/wazero -run "^TestRecorderGoldenFixturesBuild$" -count=1'
+
 # Whole-workspace cargo test run (unit tests + the `verification`,
 # `parity`, `cli_smoke`, `boundary_values`, `boundary_decode`,
 # `exception_handling`, `factory_logs_all_calls` and `stylus_parity`
-# integration suites).
+# integration suites), after the golden fixtures are built.
 #
 # `exception_handling` executes its modules under the host V8 through
 # `node`, because `wasmi` cannot enable the exceptions proposal. `node`
 # comes from this repo's own flake, so the suite is self-contained from
 # inside the dev shell.
-# Reuse the producer's pinned compiler and content-stamped fixture builder.
-# The recorder removed committed wasm binaries; consumers use its build output.
-test-golden-fixtures:
-    repro exec ../codetracer-wasm-recorder -- sh -c 'cd ../codetracer-wasm-recorder && go test ./cmd/wazero -run "^TestRecorderGoldenFixturesBuild$" -count=1'
-
+#
 # Kept for running the tests directly, but RETIRED from CI for the same
 # reason as `build-rust`: `test` runs the same workspace cargo tests and
 # golden-fixture build as the graph's `test` collection, and CI runs
-# `repro test`.
+# `repro test`. CI therefore no longer runs plain cargo outside the build
+# graph, so a divergence between this recipe and the graph is not caught
+# by CI; run this recipe by hand after changing either.
 test-rust: test-golden-fixtures
     cargo test --workspace --locked
 
@@ -72,8 +76,8 @@ test-plugins:
 
 # The browser-side runtime shims under `recorder-runtime/` are plain ESM
 # modules, likewise tested with node's built-in runner.  Kept out of
-# `test` for the same reason as `test-plugins`: `test` is the cargo
-# graph `repro test` mirrors one-for-one.
+# `test` for the same reason as `test-plugins`: `test` runs only the
+# cargo suite that `test-rust` runs.
 test-runtime:
     cd recorder-runtime && node --test host_runtime.test.js browser_session.test.js host_state.test.js
 

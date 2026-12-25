@@ -35,8 +35,10 @@ yourself needing a tool that is not in `flake.nix`, add it to `flake.nix`.
 
 | Command                        | What it does                                                     |
 | ------------------------------ | ---------------------------------------------------------------- |
-| `just build`                   | `cargo build --workspace --release --locked`                     |
-| `just test`                    | `cargo test --workspace --locked` — the whole suite (72 tests)    |
+| `just build`                   | `repro build`: the release cargo build through the build graph    |
+| `just test`                    | `repro test`: golden fixtures + the whole cargo suite (72 tests)  |
+| `just build-rust`              | `cargo build --workspace --release --locked`, without repro      |
+| `just test-rust`               | golden fixtures + `cargo test --workspace --locked`, without repro |
 | `just test-plugins`            | `node --test` over the bundler plugin wrappers in `plugins/`      |
 | `just test-runtime`            | `node --test` over the shims in `recorder-runtime/`               |
 | `just lint`                    | `cargo clippy … -D warnings`, `cargo fmt --check`, `nixfmt --check` |

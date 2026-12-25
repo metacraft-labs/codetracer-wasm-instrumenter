@@ -15,21 +15,23 @@
 ##
 ## **Inventory, one-for-one with the Justfile.**
 ##
-##   * ``default`` -- ``just build``: ``cargo build --workspace --release
-##     --locked``, producing ``target/release/ct-instrument``.
-##   * ``test`` -- ``just test`` = ``test-rust``, which first runs the
+##   * ``default`` -- ``just build-rust``: ``cargo build --workspace
+##     --release --locked``, producing ``target/release/ct-instrument``.
+##     (``just build`` runs this collection through ``repro build``.)
+##   * ``test`` -- ``just test-rust``, which first runs the
 ##     prerequisite ``test-golden-fixtures`` and then ``cargo test
 ##     --workspace --locked``. Here that is three edges: the golden-fixture
 ##     Go test (below), the cargo test-binary build, and the cargo test run,
-##     which depends on both.
+##     which depends on both. (``just test`` runs this collection through
+##     ``repro test``.)
 ##   * ``test-plugins`` -- ``just test-plugins``: ``node --test
 ##     index.test.js`` in each ``plugins/*/`` directory, one edge each.
 ##   * ``test-runtime`` -- ``just test-runtime``: ``node --test`` over the
 ##     three ``recorder-runtime`` suites.
 ##
 ## ``test-plugins`` and ``test-runtime`` are separate collections because
-## the Justfile keeps them out of ``just test``; folding them into ``test``
-## would make ``repro test`` run more than ``just test`` does.
+## the Justfile keeps them out of ``test-rust``; folding them into ``test``
+## would make ``repro test`` run more than ``just test-rust`` does.
 ##
 ## **Cross-repository inputs.** The cargo suite reads two sibling
 ## repositories at run time, and both are pinned through this repo's
