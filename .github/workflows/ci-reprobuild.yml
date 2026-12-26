@@ -23,6 +23,7 @@ on:
 jobs:
   reprobuild:
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
