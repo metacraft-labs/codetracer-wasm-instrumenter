@@ -21,6 +21,17 @@ on:
     branches: [main, dev, stable]
 
 jobs:
+  # The Linux arm64 jobs run on the runner this job chooses: GitHub's hosted
+  # ubuntu-24.04-arm, or our own arm64 runners as the fallback.
+  choose-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
   reprobuild:
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -31,9 +42,6 @@ jobs:
           - os: linux
             arch: x64
             runner: [self-hosted, linux, x64]
-          - os: linux
-            arch: arm64
-            runner: [self-hosted, linux, arm64]
           - os: macos
             arch: arm64
             runner: [self-hosted, macos, arm64]
@@ -133,6 +141,66 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: reprobuild-logs-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            .repro/build/*/build-failure-report.json
+            .repro/build/*/build-engine-cache/actions/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
+  # The Linux arm64 leg of the job above, as a job of its own: it runs on
+  # the runner choose-linux-arm64 names and holds no credential that can
+  # write. Sources are read with the job's own token (contents: read), it
+  # has no cache login, and its logs go only to the artifact upload.
+  reprobuild-linux-arm64:
+    name: linux-arm64 — repro build/test
+    needs: choose-linux-arm64
+    permissions:
+      contents: read
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ fromJSON(needs.choose-linux-arm64.outputs.runs_on) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup dev env (reprobuild flavor)
+        # setup-dev-env clones the siblings listed below (instead of
+        # .github/sibling-repos) at the revisions the committed repro.lock
+        # pins, before materialising the env.
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          env-flavor: reprobuild
+          gh-token: ${{ github.token }}
+          # The full parity suites consume both workspace-locked producers.
+          # The golden-fixture prerequisite of `repro test` and `just test`
+          # links the C ABI trace writer that repro.nim builds from
+          # codetracer-trace-format-nim (repro.nim also imports that
+          # checkout's build_writer_artifacts module, so every leg needs it),
+          # and the writer compiles against the nim-stew and nim-results
+          # checkouts only. nim-results is published under arnetheduck, not
+          # metacraft-labs.
+          siblings: |
+            codetracer-evm-recorder
+            codetracer-wasm-recorder
+            codetracer-trace-format-nim
+            nim-stew
+            arnetheduck/nim-results
+
+      - name: repro build
+        # Builds the `default` collection declared in `repro.nim`: the
+        # release cargo build of the workspace (`just build` runs the
+        # same command locally).
+        run: dev-exec repro build
+
+      - name: repro test
+        # Materialises the `test` collection.
+        run: dev-exec repro test
+
+      # The same diagnostics upload as the job above; see the note there.
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reprobuild-logs-linux-arm64
           path: |
             .repro/build/*/build-failure-report.json
             .repro/build/*/build-engine-cache/actions/
