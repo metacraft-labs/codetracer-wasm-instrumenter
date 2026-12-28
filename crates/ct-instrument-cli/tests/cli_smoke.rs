@@ -102,3 +102,84 @@ fn tempdir_via_env() -> PathBuf {
     std::fs::create_dir_all(&base).expect("create temp dir");
     base
 }
+
+/// `--config` with a file that names only `host_module_name` must
+/// succeed and rewrite the module so its hook imports come from
+/// that host. A run that never happens, or that silently keeps the
+/// default `__codetracer` module, fails this test.
+#[test]
+fn cli_config_file_with_one_key_overrides_that_default() {
+    let tmp = unique_tempdir("partial-config");
+    let input_path = tmp.join("hello.wasm");
+    let output_path = tmp.join("hello.instrumented.wasm");
+    let config_path = tmp.join("partial.toml");
+
+    let wat_source = r#"
+        (module
+          (func (export "hello")))
+    "#;
+    let bytes = wat::parse_str(wat_source).expect("input WAT must compile");
+    std::fs::write(&input_path, &bytes).expect("write input");
+    std::fs::write(&config_path, "host_module_name = \"partial_config_host\"\n")
+        .expect("write config");
+
+    let output = Command::new(binary_path())
+        .arg(&input_path)
+        .arg("-o")
+        .arg(&output_path)
+        .arg("--config")
+        .arg(&config_path)
+        .arg("--no-manifest")
+        .output()
+        .expect("ct-instrument binary must be invocable");
+    assert!(
+        output.status.success(),
+        "ct-instrument --config with one key failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(
+        output_path.exists(),
+        "instrumented WASM was not written; the command did not complete"
+    );
+
+    let instrumented = std::fs::read(&output_path).expect("read output");
+    let parser = wasmparser::Parser::new(0);
+    let mut host_modules = std::collections::BTreeSet::new();
+    let mut hook_names = std::collections::BTreeSet::new();
+    for payload in parser.parse_all(&instrumented) {
+        if let Ok(wasmparser::Payload::ImportSection(reader)) = payload {
+            for entry in reader.into_imports_with_offsets() {
+                let (_, import) = entry.expect("well-formed import");
+                if let wasmparser::TypeRef::Func(_) = import.ty {
+                    host_modules.insert(import.module.to_string());
+                    hook_names.insert(import.name.to_string());
+                }
+            }
+        }
+    }
+    assert!(
+        hook_names.contains("__ct_emit_call"),
+        "instrumented module is missing hook imports; saw {hook_names:?}"
+    );
+    assert_eq!(
+        host_modules,
+        std::collections::BTreeSet::from(["partial_config_host".to_string()]),
+        "host_module_name from the one-key config file did not take effect; saw {host_modules:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn unique_tempdir(label: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!(
+        "codetracer-wasm-instrumenter-cli-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&base).expect("create temp dir");
+    base
+}
