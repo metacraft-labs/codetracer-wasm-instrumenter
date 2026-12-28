@@ -11,6 +11,7 @@ use crate::hooks;
 /// boundary passes on, values captured, the interior store pass off,
 /// and the host module `__codetracer`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PipelineConfig {
     /// Name of the host module that supplies the
     /// `__ct_emit_*` imports. Defaults to `"__codetracer"`.
@@ -84,6 +85,11 @@ impl PipelineConfig {
 
     /// Parse from a TOML string. Used by the CLI's `--config`
     /// flag and by the bundler plugins.
+    ///
+    /// A key that is omitted keeps the value from [`Default`]. An
+    /// empty document is therefore the defaults, and a complete
+    /// document is unchanged. Unknown keys are ignored, matching
+    /// serde's default for this struct.
     pub fn from_toml(source: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(source)
     }
