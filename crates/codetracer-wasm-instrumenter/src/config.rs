@@ -11,6 +11,7 @@ use crate::hooks;
 /// boundary passes on, values captured, the interior store pass off,
 /// and the host module `__codetracer`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PipelineConfig {
     /// Name of the host module that supplies the
     /// `__ct_emit_*` imports. Defaults to `"__codetracer"`.
@@ -84,6 +85,11 @@ impl PipelineConfig {
 
     /// Parse from a TOML string. Used by the CLI's `--config`
     /// flag and by the bundler plugins.
+    ///
+    /// A key that is omitted keeps the value from [`Default`]. An
+    /// empty document is therefore the defaults, and a complete
+    /// document is unchanged. Unknown keys are ignored, matching
+    /// serde's default for this struct.
     pub fn from_toml(source: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(source)
     }
@@ -141,5 +147,148 @@ mod tests {
             ..PipelineConfig::default()
         };
         assert!(config.instrument_stores);
+    }
+
+    fn assert_same_config(actual: &PipelineConfig, expected: &PipelineConfig) {
+        assert_eq!(actual.host_module_name, expected.host_module_name);
+        assert_eq!(actual.instrument_stores, expected.instrument_stores);
+        assert_eq!(
+            actual.instrument_imported_calls,
+            expected.instrument_imported_calls
+        );
+        assert_eq!(
+            actual.instrument_exported_functions,
+            expected.instrument_exported_functions
+        );
+        assert_eq!(
+            actual.capture_boundary_values,
+            expected.capture_boundary_values
+        );
+    }
+
+    /// `--config` is documented as overriding `PipelineConfig`
+    /// defaults, so a file with no keys is the defaults.
+    #[test]
+    fn from_toml_empty_file_equals_defaults() {
+        let parsed = PipelineConfig::from_toml("").expect("empty TOML must parse");
+        assert_same_config(&parsed, &PipelineConfig::default());
+    }
+
+    #[test]
+    fn from_toml_host_module_name_alone_keeps_other_defaults() {
+        let parsed = PipelineConfig::from_toml("host_module_name = \"custom_host\"\n")
+            .expect("a file with only host_module_name must parse");
+        let expected = PipelineConfig {
+            host_module_name: "custom_host".to_string(),
+            ..PipelineConfig::default()
+        };
+        assert_same_config(&parsed, &expected);
+    }
+
+    #[test]
+    fn from_toml_instrument_stores_alone_keeps_other_defaults() {
+        let parsed = PipelineConfig::from_toml("instrument_stores = true\n")
+            .expect("a file with only instrument_stores must parse");
+        let expected = PipelineConfig {
+            instrument_stores: true,
+            ..PipelineConfig::default()
+        };
+        assert_same_config(&parsed, &expected);
+    }
+
+    #[test]
+    fn from_toml_instrument_imported_calls_alone_keeps_other_defaults() {
+        let parsed = PipelineConfig::from_toml("instrument_imported_calls = false\n")
+            .expect("a file with only instrument_imported_calls must parse");
+        let expected = PipelineConfig {
+            instrument_imported_calls: false,
+            ..PipelineConfig::default()
+        };
+        assert_same_config(&parsed, &expected);
+    }
+
+    #[test]
+    fn from_toml_instrument_exported_functions_alone_keeps_other_defaults() {
+        let parsed = PipelineConfig::from_toml("instrument_exported_functions = false\n")
+            .expect("a file with only instrument_exported_functions must parse");
+        let expected = PipelineConfig {
+            instrument_exported_functions: false,
+            ..PipelineConfig::default()
+        };
+        assert_same_config(&parsed, &expected);
+    }
+
+    #[test]
+    fn from_toml_capture_boundary_values_alone_keeps_other_defaults() {
+        let parsed = PipelineConfig::from_toml("capture_boundary_values = false\n")
+            .expect("a file with only capture_boundary_values must parse");
+        let expected = PipelineConfig {
+            capture_boundary_values: false,
+            ..PipelineConfig::default()
+        };
+        assert_same_config(&parsed, &expected);
+    }
+
+    /// A complete file must keep producing the values it names, not
+    /// the defaults — otherwise a regression that ignored the file
+    /// would still pass the single-key cases that happen to match
+    /// `Default`.
+    #[test]
+    fn from_toml_complete_file_uses_every_named_value() {
+        let parsed = PipelineConfig::from_toml(
+            r#"
+host_module_name = "complete_host"
+instrument_stores = true
+instrument_imported_calls = false
+instrument_exported_functions = false
+capture_boundary_values = false
+"#,
+        )
+        .expect("a complete TOML file must parse");
+        let expected = PipelineConfig {
+            host_module_name: "complete_host".to_string(),
+            instrument_stores: true,
+            instrument_imported_calls: false,
+            instrument_exported_functions: false,
+            capture_boundary_values: false,
+        };
+        assert_same_config(&parsed, &expected);
+    }
+
+    #[test]
+    fn from_toml_wrong_type_error_names_the_key() {
+        let err = PipelineConfig::from_toml("instrument_stores = \"yes\"\n")
+            .expect_err("a string where a bool is required must fail");
+        let message = err.to_string();
+        assert!(
+            message.contains("instrument_stores"),
+            "wrong-type error must name the key; got: {message}"
+        );
+    }
+
+    /// Unknown keys are ignored today when the rest of the document
+    /// supplies every required field. Keep that: a misspelt key must
+    /// not start being refused, and must not change a known key.
+    #[test]
+    fn from_toml_unknown_key_is_ignored() {
+        let parsed = PipelineConfig::from_toml(
+            r#"
+host_module_name = "complete_host"
+instrument_stores = true
+instrument_imported_calls = false
+instrument_exported_functions = false
+capture_boundary_values = false
+instrumnet_stores = true
+"#,
+        )
+        .expect("an unknown key must be ignored");
+        let expected = PipelineConfig {
+            host_module_name: "complete_host".to_string(),
+            instrument_stores: true,
+            instrument_imported_calls: false,
+            instrument_exported_functions: false,
+            capture_boundary_values: false,
+        };
+        assert_same_config(&parsed, &expected);
     }
 }
