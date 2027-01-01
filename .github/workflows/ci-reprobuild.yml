@@ -150,6 +150,7 @@ jobs:
         with:
           env-flavor: reprobuild
           gh-token: ${{ github.token }}
+          repositories: codetracer-wasm-instrumenter
           # The full parity suites consume both workspace-locked producers.
           # The golden-fixture prerequisite of `repro test` and `just test`
           # links the C ABI trace writer that repro.nim builds from
